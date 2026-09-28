@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #FAF8F5;
+    color: #23211E;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  h1, h2, h3, h4, .font-editorial {
+    font-family: 'Newsreader', Georgia, serif;
+    font-feature-settings: "liga" 1, "kern" 1;
+  }
+
+  code, pre, .font-telemetry {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+/* Custom Soft Diffuse Shadow Utilities */
+.shadow-editorial {
+  box-shadow: 0 10px 30px -5px rgba(35, 33, 30, 0.05), 0 4px 12px -2px rgba(35, 33, 30, 0.03);
+}
+
+.shadow-editorial-lg {
+  box-shadow: 0 20px 45px -8px rgba(35, 33, 30, 0.07), 0 8px 18px -4px rgba(35, 33, 30, 0.04);
+}
+
+.shadow-editorial-hover:hover {
+  box-shadow: 0 16px 36px -6px rgba(35, 33, 30, 0.08), 0 6px 14px -3px rgba(35, 33, 30, 0.04);
+}
+
+/* Subtle Pulsing Animations for Anomalies */
+@keyframes soft-pulse-terracotta {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(194, 89, 63, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(194, 89, 63, 0);
+  }
+}
+
+@keyframes soft-pulse-ochre {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(200, 131, 50, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(200, 131, 50, 0);
+  }
+}
+
+.pulse-anomaly-jammed {
+  animation: soft-pulse-terracotta 2.4s infinite ease-in-out;
+}
+
+.pulse-anomaly-spoofed {
+  animation: soft-pulse-ochre 2.4s infinite ease-in-out;
+}
+
+/* Leaflet map customization to blend with soft editorial palette */
+.leaflet-container {
+  background-color: #F5F2EC !important;
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
+  border-radius: 1.5rem !important;
+}
+
+.leaflet-popup-content-wrapper {
+  background: #FFFFFF !important;
+  border-radius: 1rem !important;
+  box-shadow: 0 12px 30px -4px rgba(35, 33, 30, 0.12) !important;
+  border: 1px solid #E8E4DC !important;
+  color: #23211E !important;
+}
+
+.leaflet-popup-tip {
+  background: #FFFFFF !important;
+}
+
+/* Smooth custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F5F2EC;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D8D2C6;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B0A5;
+}

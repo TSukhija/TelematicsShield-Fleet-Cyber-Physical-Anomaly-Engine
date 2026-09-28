@@ -1,0 +1,458 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Vehicle, TelemetryPacket, IncidentAlert, SimulationState, VehicleStatus } from '../types/telematics';
+import { INITIAL_VEHICLES } from '../data/initialVehicles';
+
+export function useTelematicsStream() {
+  const [vehicles, setVehicles] = useState<Vehicle[]>(() => INITIAL_VEHICLES);
+  const [alerts, setAlerts] = useState<IncidentAlert[]>(() => [
+    {
+      id: 'alt_init_jam_409',
+      vehicle_id: 'TRUCK-409',
+      vehicle_name: 'Volvo VNL 860 #409',
+      timestamp_utc: new Date().toISOString(),
+      threat_type: 'GPS Jamming',
+      severity: 'critical',
+      headline: 'Kinematic Mismatch: J1939 Wheel Speed (98 km/h) vs GNSS Fix (0 km/h)',
+      physical_evidence: 'Physical transmission output speed is active at 98.4 km/h with engine at 1510 RPM, yet GNSS receiver reports 0.0 km/h (Delta: 98.4 km/h). Consistent with L1 RF privacy plug.',
+      kinematic_delta: 'Delta: 98 km/h | HDOP: 5.8 | Satellites: 0',
+      sop_actions: [
+        'Initiate secondary cellular tower triangulation check.',
+        'Contact driver via onboard satellite dispatch phone.',
+        'Flag FMCSA Electronic Logging Device (ELD) record for audit trail.',
+        'Notify regional cargo security dispatch for high-value freight escort.'
+      ],
+      is_acknowledged: false,
+    },
+    {
+      id: 'alt_init_spf_812',
+      vehicle_id: 'TRUCK-812',
+      vehicle_name: 'Peterbilt 579 #812',
+      timestamp_utc: new Date().toISOString(),
+      threat_type: 'GNSS Spoofing',
+      severity: 'critical',
+      headline: 'Impossible Positional Jump: Synthetic Coordinate Injection Detected',
+      physical_evidence: 'Vehicle coordinate step-function jump exceeds physical kinematic maximum. Odometer increment is linear, confirming synthetic orbital packet injection.',
+      kinematic_delta: 'Implied Velocity > 310 km/h | Odometer: 204,910.8 km',
+      sop_actions: [
+        'Lock vehicle electronic cargo seal telemetry.',
+        'Alert highway patrol of suspected freight diversion / SDR attack.',
+        'Switch navigation routing to internal dead reckoning wheel-tick sensor array.'
+      ],
+      is_acknowledged: false,
+    }
+  ]);
+
+  const [simulation, setSimulation] = useState<SimulationState>({
+    is_streaming: true,
+    interval_ms: 3000,
+    tick_count: 0,
+    last_tick_time: new Date().toISOString(),
+  });
+
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+
+  const vehiclesRef = useRef(vehicles);
+  vehiclesRef.current = vehicles;
+
+  // Real-time telemetry generator tick
+  const stepSimulation = useCallback(() => {
+    setVehicles((prevVehicles) => {
+      const updatedVehicles = prevVehicles.map((vehicle) => {
+        const prevTelemetry = vehicle.current_telemetry;
+        const now = new Date().toISOString();
+
+        let newStatus: VehicleStatus = vehicle.status;
+        let lat = prevTelemetry.location.latitude;
+        let lon = prevTelemetry.location.longitude;
+        let wheelSpeed = prevTelemetry.engine.wheel_speed_kmh;
+        let gpsSpeed = prevTelemetry.engine.speed_gps_kmh;
+        let rpm = prevTelemetry.engine.engine_rpm;
+        let odometer = prevTelemetry.engine.odometer_km;
+        let hdop = prevTelemetry.location.hdop;
+        let satellites = prevTelemetry.location.satellites_visible;
+        let powerVolts = prevTelemetry.device.external_power_volts;
+        let tamperSwitch = prevTelemetry.device.tamper_switch;
+
+        // Normal vehicle continuous realistic physics along corridor
+        if (vehicle.status === 'Normal') {
+          // slight highway speed variation (85 - 98 km/h)
+          wheelSpeed = Math.max(70, Math.min(105, wheelSpeed + (Math.random() * 2 - 1)));
+          gpsSpeed = wheelSpeed + (Math.random() * 0.8 - 0.4); // GPS closely tracks wheels
+          rpm = Math.round(1200 + (wheelSpeed / 100) * 300 + (Math.random() * 20 - 10));
+          odometer += (wheelSpeed / 3600) * (simulation.interval_ms / 1000);
+          
+          // Realistic smooth coordinate advancement along corridor (approx 0.0004 deg per tick)
+          lat += 0.0003 + (Math.random() * 0.0001 - 0.00005);
+          lon += 0.0003 + (Math.random() * 0.0001 - 0.00005);
+          hdop = 1.0 + Math.random() * 0.3;
+          satellites = Math.floor(9 + Math.random() * 3);
+          powerVolts = 13.8 + (Math.random() * 0.2 - 0.1);
+        } else if (vehicle.status === 'Jammed') {
+          // Truck moving fast physically, but GPS is blinded (speed 0, hdop high, 0 satellites)
+          wheelSpeed = Math.max(80, Math.min(105, wheelSpeed + (Math.random() * 1.5 - 0.75)));
+          gpsSpeed = 0.0;
+          rpm = Math.round(1350 + (wheelSpeed / 100) * 250);
+          odometer += (wheelSpeed / 3600) * (simulation.interval_ms / 1000);
+          // Lat/Lng frozen or slightly fluctuating noise
+          hdop = 6.4 + Math.random() * 1.2;
+          satellites = 0;
+          powerVolts = 13.6 + (Math.random() * 0.2 - 0.1);
+        } else if (vehicle.status === 'Spoofed') {
+          // Wheel speed normal, but GPS reported speed or position jumps wildly
+          wheelSpeed = Math.max(75, Math.min(95, wheelSpeed + (Math.random() * 2 - 1)));
+          gpsSpeed = 240.0 + Math.random() * 80; // impossible orbital speed
+          rpm = 1400;
+          odometer += (wheelSpeed / 3600) * (simulation.interval_ms / 1000);
+          lat += 0.02 + Math.random() * 0.01; // drastic positional teleport
+          lon += 0.02 + Math.random() * 0.01;
+          hdop = 3.2;
+          satellites = 8;
+        } else if (vehicle.status === 'Disconnected') {
+          // Power cut / port disconnect
+          wheelSpeed = 0;
+          gpsSpeed = 0;
+          rpm = 0;
+          powerVolts = 4.1;
+          tamperSwitch = true;
+          hdop = 9.9;
+          satellites = 0;
+        }
+
+        const newPacket: TelemetryPacket = {
+          event_id: `evt_${vehicle.id.toLowerCase()}_${Date.now().toString().slice(-6)}`,
+          vehicle_id: vehicle.id,
+          timestamp_utc: now,
+          location: {
+            latitude: lat,
+            longitude: lon,
+            altitude_m: 220.0 + Math.random() * 4,
+            hdop: Math.round(hdop * 10) / 10,
+            satellites_visible: satellites,
+          },
+          engine: {
+            wheel_speed_kmh: Math.round(wheelSpeed * 10) / 10,
+            speed_gps_kmh: Math.round(gpsSpeed * 10) / 10,
+            engine_rpm: rpm,
+            odometer_km: Math.round(odometer * 100) / 100,
+            fuel_level_pct: Math.max(10, prevTelemetry.engine.fuel_level_pct - 0.01),
+            ignition_status: vehicle.status === 'Disconnected' ? 'OFF' : 'ON',
+          },
+          device: {
+            tamper_switch: tamperSwitch,
+            external_power_volts: Math.round(powerVolts * 10) / 10,
+            backup_battery_pct: vehicle.status === 'Disconnected' ? 84 : 100,
+          },
+          anomaly_flags: {
+            is_jammed: vehicle.status === 'Jammed',
+            is_spoofed: vehicle.status === 'Spoofed',
+            is_power_tampered: vehicle.status === 'Disconnected',
+            is_hdop_spiked: hdop > 4.0,
+            is_impossible_travel: vehicle.status === 'Spoofed',
+          },
+          calculated_speed_delta_kmh: Math.round(Math.abs(wheelSpeed - gpsSpeed) * 10) / 10,
+          anomaly_risk_score: vehicle.status === 'Jammed' ? 94 : vehicle.status === 'Spoofed' ? 98 : vehicle.status === 'Disconnected' ? 90 : 3,
+        };
+
+        // Sliding window history (retain last 30 packets)
+        const updatedHistory = [...vehicle.history, newPacket].slice(-30);
+
+        return {
+          ...vehicle,
+          status: newStatus,
+          current_telemetry: newPacket,
+          history: updatedHistory,
+        };
+      });
+
+      return updatedVehicles;
+    });
+
+    setSimulation((prev) => ({
+      ...prev,
+      tick_count: prev.tick_count + 1,
+      last_tick_time: new Date().toISOString(),
+    }));
+  }, [simulation.interval_ms]);
+
+  // Interval timer for live telematics stream
+  useEffect(() => {
+    if (!simulation.is_streaming) return;
+
+    const timer = setInterval(() => {
+      stepSimulation();
+    }, simulation.interval_ms);
+
+    return () => clearInterval(timer);
+  }, [simulation.is_streaming, simulation.interval_ms, stepSimulation]);
+
+  // Attack Simulators
+  const simulateJammingAttack = useCallback((targetVehicleId?: string) => {
+    setVehicles((prev) => {
+      const candidates = prev.filter((v) => v.status === 'Normal');
+      const target = targetVehicleId
+        ? prev.find((v) => v.id === targetVehicleId)
+        : candidates[Math.floor(Math.random() * candidates.length)] || prev[0];
+
+      if (!target) return prev;
+
+      const now = new Date().toISOString();
+      const updatedTelemetry: TelemetryPacket = {
+        ...target.current_telemetry,
+        timestamp_utc: now,
+        engine: {
+          ...target.current_telemetry.engine,
+          wheel_speed_kmh: 96.5,
+          speed_gps_kmh: 0.0,
+          engine_rpm: 1480,
+        },
+        location: {
+          ...target.current_telemetry.location,
+          hdop: 6.8,
+          satellites_visible: 0,
+        },
+        anomaly_flags: {
+          is_jammed: true,
+          is_spoofed: false,
+          is_power_tampered: false,
+          is_hdop_spiked: true,
+          is_impossible_travel: false,
+        },
+        calculated_speed_delta_kmh: 96.5,
+        anomaly_risk_score: 95,
+      };
+
+      const newAlert: IncidentAlert = {
+        id: `alt_jam_${Date.now()}`,
+        vehicle_id: target.id,
+        vehicle_name: target.name,
+        timestamp_utc: now,
+        threat_type: 'GPS Jamming',
+        severity: 'critical',
+        headline: `Kinematic Mismatch: J1939 Wheel Speed (96.5 km/h) vs GNSS Fix (0 km/h)`,
+        physical_evidence: `Physical transmission output speed is active at 96.5 km/h with engine at 1480 RPM, yet GNSS receiver reports 0.0 km/h. High-confidence RF L1 jamming active.`,
+        kinematic_delta: `Delta: 96.5 km/h | HDOP: 6.8 | Satellites: 0`,
+        sop_actions: [
+          'Initiate secondary cellular tower triangulation check.',
+          'Contact driver via onboard satellite dispatch phone.',
+          'Flag FMCSA Electronic Logging Device (ELD) record for audit trail.',
+          'Notify regional cargo security dispatch for high-value freight escort.'
+        ],
+        is_acknowledged: false,
+      };
+
+      setAlerts((prevAlerts) => [newAlert, ...prevAlerts]);
+
+      return prev.map((v) =>
+        v.id === target.id
+          ? {
+              ...v,
+              status: 'Jammed',
+              current_telemetry: updatedTelemetry,
+              history: [...v.history, updatedTelemetry].slice(-30),
+              last_alert: newAlert,
+            }
+          : v
+      );
+    });
+  }, []);
+
+  const simulateSpoofingAttack = useCallback((targetVehicleId?: string) => {
+    setVehicles((prev) => {
+      const candidates = prev.filter((v) => v.status === 'Normal');
+      const target = targetVehicleId
+        ? prev.find((v) => v.id === targetVehicleId)
+        : candidates[Math.floor(Math.random() * candidates.length)] || prev[0];
+
+      if (!target) return prev;
+
+      const now = new Date().toISOString();
+      const updatedTelemetry: TelemetryPacket = {
+        ...target.current_telemetry,
+        timestamp_utc: now,
+        location: {
+          ...target.current_telemetry.location,
+          latitude: target.current_telemetry.location.latitude + 0.65, // sudden 45+ mile jump
+          longitude: target.current_telemetry.location.longitude + 0.82,
+          hdop: 3.5,
+          satellites_visible: 8,
+        },
+        engine: {
+          ...target.current_telemetry.engine,
+          speed_gps_kmh: 285.0, // impossible speed
+        },
+        anomaly_flags: {
+          is_jammed: false,
+          is_spoofed: true,
+          is_power_tampered: false,
+          is_hdop_spiked: false,
+          is_impossible_travel: true,
+        },
+        calculated_speed_delta_kmh: 195.0,
+        anomaly_risk_score: 98,
+      };
+
+      const newAlert: IncidentAlert = {
+        id: `alt_spf_${Date.now()}`,
+        vehicle_id: target.id,
+        vehicle_name: target.name,
+        timestamp_utc: now,
+        threat_type: 'GNSS Spoofing',
+        severity: 'critical',
+        headline: `Impossible Positional Jump: Synthetic Coordinate Injection Detected`,
+        physical_evidence: `Vehicle coordinate step-function jump of 48 miles in <3 seconds exceeds physical mechanical governors. Odometer increment remains steady.`,
+        kinematic_delta: `Implied Velocity > 285 km/h | Lat Jump: +0.65°`,
+        sop_actions: [
+          'Lock vehicle electronic cargo seal telemetry.',
+          'Alert highway patrol of suspected freight diversion / SDR attack.',
+          'Switch navigation routing to internal dead reckoning wheel-tick sensor array.'
+        ],
+        is_acknowledged: false,
+      };
+
+      setAlerts((prevAlerts) => [newAlert, ...prevAlerts]);
+
+      return prev.map((v) =>
+        v.id === target.id
+          ? {
+              ...v,
+              status: 'Spoofed',
+              current_telemetry: updatedTelemetry,
+              history: [...v.history, updatedTelemetry].slice(-30),
+              last_alert: newAlert,
+            }
+          : v
+      );
+    });
+  }, []);
+
+  const simulatePowerTamper = useCallback((targetVehicleId?: string) => {
+    setVehicles((prev) => {
+      const candidates = prev.filter((v) => v.status === 'Normal');
+      const target = targetVehicleId
+        ? prev.find((v) => v.id === targetVehicleId)
+        : candidates[Math.floor(Math.random() * candidates.length)] || prev[0];
+
+      if (!target) return prev;
+
+      const now = new Date().toISOString();
+      const updatedTelemetry: TelemetryPacket = {
+        ...target.current_telemetry,
+        timestamp_utc: now,
+        device: {
+          tamper_switch: true,
+          external_power_volts: 3.8,
+          backup_battery_pct: 78,
+        },
+        anomaly_flags: {
+          is_jammed: false,
+          is_spoofed: false,
+          is_power_tampered: true,
+          is_hdop_spiked: true,
+          is_impossible_travel: false,
+        },
+        anomaly_risk_score: 91,
+      };
+
+      const newAlert: IncidentAlert = {
+        id: `alt_pwr_${Date.now()}`,
+        vehicle_id: target.id,
+        vehicle_name: target.name,
+        timestamp_utc: now,
+        threat_type: 'Port Disconnect / Power Cut',
+        severity: 'high',
+        headline: `Diagnostic Port Power Interruption on ${target.name}`,
+        physical_evidence: `OBD-II main power bus cut to 3.8V without prior ignition-off sequence. Backup battery engaged.`,
+        kinematic_delta: `Bus Voltage: 3.8V | Tamper Switch: TRIGGERED`,
+        sop_actions: [
+          'Trigger onboard immobilizer alert.',
+          'Audit physical OBD-II diagnostic dongle tamper switch.',
+          'Initiate driver safety protocol check.'
+        ],
+        is_acknowledged: false,
+      };
+
+      setAlerts((prevAlerts) => [newAlert, ...prevAlerts]);
+
+      return prev.map((v) =>
+        v.id === target.id
+          ? {
+              ...v,
+              status: 'Disconnected',
+              current_telemetry: updatedTelemetry,
+              history: [...v.history, updatedTelemetry].slice(-30),
+              last_alert: newAlert,
+            }
+          : v
+      );
+    });
+  }, []);
+
+  const resetFleet = useCallback(() => {
+    setVehicles(INITIAL_VEHICLES.map((v) => ({
+      ...v,
+      status: 'Normal',
+      current_telemetry: {
+        ...v.current_telemetry,
+        engine: {
+          ...v.current_telemetry.engine,
+          wheel_speed_kmh: 88.5,
+          speed_gps_kmh: 88.2,
+          engine_rpm: 1380,
+          ignition_status: 'ON',
+        },
+        location: {
+          ...v.current_telemetry.location,
+          hdop: 1.1,
+          satellites_visible: 10,
+        },
+        device: {
+          tamper_switch: false,
+          external_power_volts: 13.8,
+          backup_battery_pct: 100,
+        },
+        anomaly_flags: {
+          is_jammed: false,
+          is_spoofed: false,
+          is_power_tampered: false,
+          is_hdop_spiked: false,
+          is_impossible_travel: false,
+        },
+        calculated_speed_delta_kmh: 0.3,
+        anomaly_risk_score: 3,
+      },
+    })));
+  }, []);
+
+  const toggleStreaming = useCallback(() => {
+    setSimulation((prev) => ({ ...prev, is_streaming: !prev.is_streaming }));
+  }, []);
+
+  const setIntervalSpeed = useCallback((ms: number) => {
+    setSimulation((prev) => ({ ...prev, interval_ms: ms }));
+  }, []);
+
+  const acknowledgeAlert = useCallback((alertId: string) => {
+    setAlerts((prev) =>
+      prev.map((a) => (a.id === alertId ? { ...a, is_acknowledged: true } : a))
+    );
+  }, []);
+
+  const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) || null;
+
+  return {
+    vehicles,
+    alerts,
+    simulation,
+    selectedVehicle,
+    selectedVehicleId,
+    setSelectedVehicleId,
+    stepSimulation,
+    simulateJammingAttack,
+    simulateSpoofingAttack,
+    simulatePowerTamper,
+    resetFleet,
+    toggleStreaming,
+    setIntervalSpeed,
+    acknowledgeAlert,
+  };
+}
